@@ -183,11 +183,15 @@ td input{width:4.2rem;padding:4px;font-size:.85rem}
   </div>
   <div id="viewRecipes" class="stack" hidden>
     <section class="panel" id="planner">
-      <h2>حصة الوجبة الواحدة</h2>
+      <h2>حصتك اليوم</h2>
+      <p class="mealbud num" id="dayTotal" style="margin-top:0"></p>
+      <p class="note" style="margin:10px 0 6px">قسّمها على كم وجبة؟</p>
       <div class="row" style="gap:10px">
-        <div class="seg" role="group" aria-label="عدد الوجبات">
-          <button id="m2" type="button">وجبتين</button>
-          <button id="m3" type="button">٣ وجبات</button>
+        <div class="seg" role="group" aria-label="عدد الوجبات" id="mealsSeg">
+          <button data-pm="2" type="button">وجبتين</button>
+          <button data-pm="3" type="button">٣ وجبات</button>
+          <button data-pm="4" type="button">٤ وجبات</button>
+          <button data-pm="5" type="button">٥ وجبات</button>
         </div>
         <div class="seg" role="group" aria-label="السناك">
           <button id="sOn" type="button">مع سناك</button>
@@ -338,17 +342,19 @@ let rcat=cats[0];
 function unitTxt(i){const f=food(i.id);if(!f.unit_g)return "";const n=i.g/f.unit_g;return Math.abs(n*2-Math.round(n*2))<0.01?` (${fmt1(n)} ${f.unit})`:""}
 const cookN={};
 function renderPlanner(){
-  $("m2").setAttribute("aria-pressed",plan.meals===2);$("m3").setAttribute("aria-pressed",plan.meals===3);
+  document.querySelectorAll("[data-pm]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.pm===plan.meals));
+  const D=TARGETS[state.day];
+  $("dayTotal").innerHTML=`${D.label}: <b>${fmt(D.kcal)} سعرة</b> · <span class="mp">${fmt(D.p)} بروتين</span> · <span class="mc">${fmt(D.c)} كارب</span> · <span class="mf">${fmt(D.f)} دهون</span>`;
   $("sOn").setAttribute("aria-pressed",plan.snack);$("sOff").setAttribute("aria-pressed",!plan.snack);
   const T=mealTarget();
-  $("mealBudget").innerHTML=`${TARGETS[state.day].label} · ${plan.meals===2?"وجبتين":"٣ وجبات"}${plan.snack?" + سناك":""}<br>كل وجبة: <b>${fmt(T.kcal)} سعرة</b> · <span class="mp">${fmt(T.p)} جم بروتين</span>`}
+  $("mealBudget").innerHTML=`مقسّمة على ${plan.meals===2?"وجبتين":fmt(plan.meals)+" وجبات"}${plan.snack?" + سناك (~"+fmt(SNACK.kcal)+" سعرة)":""}<br>كل وجبة: <b>${fmt(T.kcal)} سعرة</b> · <span class="mp">${fmt(T.p)} جم بروتين</span>`}
 function renderRecipes(){
   renderPlanner();
   $("rcats").innerHTML=cats.map(c=>`<button type="button" data-c="${c}" aria-pressed="${c===rcat}">${c}</button>`).join("");
   $("rlist").innerHTML=DATA.recipes[rcat].map((r,i)=>{const items=scaleRecipe(r,rcat),s=sum(items),k=cookN[rcat+i]||1,snack=rcat==="سناك";
     return `<article class="panel rcard"><h3>${fmt(i+1)}. ${r.name}</h3>
     <div class="m num"><b>${fmt(s.kcal)} سعرة</b><span class="mp">بروتين ${fmt(s.p)}</span><span class="mc">كارب ${fmt(s.c)}</span><span class="mf">دهون ${fmt(s.f)}</span>${snack?"":`<span class="note">للوجبة الواحدة</span>`}</div>
-    ${snack?"":`<div class="cook"><label for="ck${i}">أطبخ لـ</label><select id="ck${i}" data-ck="${i}">${[1,2,3,4,5,6].map(n=>`<option value="${n}"${n===k?" selected":""}>${fmt(n)} ${n===1?"وجبة":n===2?"وجبتين":"وجبات"}</option>`).join("")}</select>${k>1?`<span class="note">المقادير أدناه للكمية كاملة، واقسمها على ${fmt(k)} علب</span>`:""}</div>`}
+    ${snack?"":`<div class="cook"><label for="ck${i}">أطبخ لـ</label><select id="ck${i}" data-ck="${i}">${[1,2,3,4,5,6,7].map(n=>`<option value="${n}"${n===k?" selected":""}>${fmt(n)} ${n===1?"وجبة":n===2?"وجبتين":"وجبات"}</option>`).join("")}</select>${k>1?`<span class="note">المقادير أدناه للكمية كاملة، واقسمها على ${fmt(k)} علب</span>`:""}</div>`}
     <ul>${items.map(it=>{const g=it.g*k;return `<li><span>${food(it.id).name}</span><span class="num">${fmt(g)} جم${unitTxt({id:it.id,g})}</span></li>`}).join("")}</ul>
     ${r.how?`<p>${r.how}</p>`:""}
     ${r.sub?`<p class="subn">إذا كان سناكاً إضافياً خارج الخطة: اخصم ${r.sub.chicken?fmt(r.sub.chicken)+" جم دجاج نيء + ":""}${fmt(r.sub.rice)} جم رز نيء (أو ${fmt(r.sub.potato)} جم بطاطس نيئة).</p>`:""}
@@ -359,7 +365,7 @@ $("rlist").onchange=e=>{const i=e.target.dataset.ck;if(i!==undefined){cookN[rcat
 $("rlist").onclick=e=>{const i=e.target.dataset.add;if(i===undefined)return;const r=DATA.recipes[rcat][+i];
   scaleRecipe(r,rcat).forEach(it=>state.log.push({...it,src:r.name}));state.ex=false;render();e.target.textContent="أُضيفت ✓";setTimeout(()=>{e.target.textContent="أضف وجبة لأكل اليوم"},1500)};
 const setPlan=(k,v)=>{plan[k]=v;store.set("mc_plan",plan);renderRecipes();recPrev()};
-$("m2").onclick=()=>setPlan("meals",2);$("m3").onclick=()=>setPlan("meals",3);
+document.querySelectorAll("[data-pm]").forEach(b=>b.onclick=()=>setPlan("meals",+b.dataset.pm));
 $("sOn").onclick=()=>setPlan("snack",true);$("sOff").onclick=()=>setPlan("snack",false);
 $("dTrain").onclick=()=>{state.day="train";render();renderRecipes();recPrev()};
 $("dRest").onclick=()=>{state.day="rest";render();renderRecipes();recPrev()};
