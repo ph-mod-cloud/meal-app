@@ -1,5 +1,5 @@
 // Offline-first cache for the meal app. Bump VERSION when files change.
-const VERSION = "meal-v9";
+const VERSION = "meal-v10";
 const FILES = ["./", "index.html", "manifest.webmanifest", "icons/icon-180.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png"];
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
