@@ -35,6 +35,8 @@ html,body{margin:0}
 .tabs{position:fixed;inset:auto 0 0 0;z-index:20;display:flex;gap:6px;border-radius:0;border:0;border-top:1px solid var(--line);
   background:var(--surface);padding:8px max(16px,env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));box-shadow:0 -4px 16px rgba(0,0,0,.06)}
 .tabs button{flex:1;padding:10px 0;font-size:1rem;border-radius:12px}
+.rec{font-size:1rem;margin:6px 0 10px}
+.alert{border-radius:12px;padding:10px 14px;font-size:.88rem;background:var(--track)}
 body{padding-bottom:calc(96px + env(safe-area-inset-bottom,0px))!important}
 .rcard h3{font-family:var(--display);font-size:1.05rem;margin:0 0 4px}
 .rcard .m{font-size:.85rem;display:flex;flex-wrap:wrap;gap:4px 12px;margin-bottom:8px}
@@ -119,6 +121,7 @@ td input{width:4.2rem;padding:4px;font-size:.85rem}
   <nav class="seg tabs" role="tablist" aria-label="الأقسام">
     <button id="tToday" type="button" role="tab">🧮 الحاسبة</button>
     <button id="tRecipes" type="button" role="tab">🍽️ الوصفات</button>
+    <button id="tTrack" type="button" role="tab">📈 متابعتي</button>
   </nav>
 
   <section class="panel totals" aria-live="polite">
@@ -193,6 +196,7 @@ td input{width:4.2rem;padding:4px;font-size:.85rem}
     <div class="seg" role="group" aria-label="نوع الوصفة" id="rcats"></div>
     <div id="rlist" class="stack"></div>
   </div>
+  <div id="viewTrack" class="stack" hidden></div>
   <p class="note">اللحم والدجاج والرز والبطاطس توزن <b>نيئة</b> قبل الطبخ. هذا أدق من الوزن بعد الطبخ لأن كمية الماء تختلف.</p>
 </div>
 
@@ -208,6 +212,10 @@ const store = {
   set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}
 };
 const SNACK={kcal:170,p:8};
+const BASE_T=JSON.parse(JSON.stringify(TARGETS));
+let offset=store.get("mc_offset",0);
+function applyOffset(){for(const k in BASE_T){TARGETS[k].kcal=BASE_T[k].kcal+offset;TARGETS[k].c=Math.max(0,BASE_T[k].c+offset/4)}}
+applyOffset();
 const plan=Object.assign({meals:3,snack:true},store.get("mc_plan",{}));
 const base = Object.fromEntries(DATA.foods.map(f=>[f.id,{...f}]));
 let custom = store.get("mc_custom",{});
@@ -315,9 +323,9 @@ $("resetVals").onclick=()=>{custom={};store.set("mc_custom",custom);fillTable();
 /*init*/fillFoods();$("food").value="chicken";foodPrev();fillRecs();fillTable();render();
 
 // tabs + recipes view
-function showTab(v){$("viewToday").hidden=v!=="today";$("viewRecipes").hidden=v!=="recipes";
-  $("tToday").setAttribute("aria-pressed",v==="today");$("tRecipes").setAttribute("aria-pressed",v==="recipes");store.set("mc_tab",v);scrollTo(0,0)}
-$("tToday").onclick=()=>showTab("today");$("tRecipes").onclick=()=>showTab("recipes");
+function showTab(v){$("viewToday").hidden=v!=="today";$("viewRecipes").hidden=v!=="recipes";$("viewTrack").hidden=v!=="track";
+  $("tToday").setAttribute("aria-pressed",v==="today");$("tRecipes").setAttribute("aria-pressed",v==="recipes");$("tTrack").setAttribute("aria-pressed",v==="track");store.set("mc_tab",v);scrollTo(0,0)}
+$("tToday").onclick=()=>showTab("today");$("tRecipes").onclick=()=>showTab("recipes");$("tTrack").onclick=()=>showTab("track");
 let rcat=cats[0];
 function unitTxt(i){const f=food(i.id);if(!f.unit_g)return "";const n=i.g/f.unit_g;return Math.abs(n*2-Math.round(n*2))<0.01?` (${fmt1(n)} ${f.unit})`:""}
 const cookN={};
@@ -347,6 +355,90 @@ $("m2").onclick=()=>setPlan("meals",2);$("m3").onclick=()=>setPlan("meals",3);
 $("sOn").onclick=()=>setPlan("snack",true);$("sOff").onclick=()=>setPlan("snack",false);
 $("dTrain").onclick=()=>{state.day="train";render();renderRecipes();recPrev()};
 $("dRest").onclick=()=>{state.day="rest";render();renderRecipes();recPrev()};
+// weekly tracker (personal): target -0.4 to -0.8 kg/week
+// Weekly weight tracker shared by both apps.
+// opts: {key, store, fmt, fmt1, el (container), mode: "pct"|"kg", range: () => ({lo, hi, label}),
+//        rule: (changes) => {delta, text}, onApply(delta), getOffset(), resetOffset()}
+function makeTracker(opts){
+  const {store, fmt1, el} = opts;
+  const K = opts.key;
+  let weights = store.get(K + "_w", []);
+  const save = () => store.set(K + "_w", weights);
+  const dayNum = d => Math.floor(Date.parse(d + "T12:00:00") / 864e5);
+  const today = () => { const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset()); return d.toISOString().slice(0, 10); };
+  function weeks(){
+    if(!weights.length) return [];
+    const s = [...weights].sort((a, b) => a.d < b.d ? -1 : 1);
+    const start = dayNum(s[0].d), out = [];
+    s.forEach(w => { const i = Math.floor((dayNum(w.d) - start) / 7); (out[i] = out[i] || {i, list: []}).list.push(w); });
+    return out.filter(Boolean).map(w => ({...w, avg: w.list.reduce((a, x) => a + x.kg, 0) / w.list.length, n: w.list.length}));
+  }
+  function render(){
+    const ws = weeks();
+    const rows = ws.map((w, j) => {
+      const prev = j ? ws[j - 1] : null;
+      const dk = prev ? w.avg - prev.avg : null, dp = prev ? dk / prev.avg * 100 : null;
+      return `<tr><td>أسبوع ${fmt1(w.i + 1)}</td><td class="num">${fmt1(w.avg)}</td><td class="num">${fmt1(w.n)}</td>
+        <td class="num">${dk === null ? "—" : (dk > 0 ? "+" : "") + dk.toLocaleString("ar-SA", {maximumFractionDigits: 2}) + " كجم"}</td><td class="num">${dp === null ? "—" : (dp > 0 ? "+" : "") + dp.toLocaleString("ar-SA", {maximumFractionDigits: 2}) + "٪"}</td></tr>`;
+    }).join("");
+    // changes between consecutive weeks that both have >= 3 weigh-ins
+    const changes = [];
+    for(let j = 1; j < ws.length; j++){ if(ws[j].n >= 3 && ws[j - 1].n >= 3) changes.push({kg: ws[j].avg - ws[j - 1].avg, pct: (ws[j].avg - ws[j - 1].avg) / ws[j - 1].avg * 100, idx: j}); }
+    const r = opts.range();
+    let rec;
+    if(!changes.length) rec = {delta: 0, text: "سجّل وزنك ٣ مرات على الأقل في كل أسبوع، ولمدة أسبوعين، حتى تظهر لك التوصية."};
+    else rec = opts.rule(changes, ws);
+    const lastIdx = changes.length ? changes[changes.length - 1].idx : -1;
+    if(rec.delta && store.get(K + "_applied", -1) === lastIdx) rec = {delta: 0, text: rec.text + "<br><b>طبّقت تعديل هذا الأسبوع.</b> انتظر أسبوعاً جديداً من القياسات قبل أي تعديل آخر."};
+    const off = opts.getOffset();
+    el.innerHTML = `
+      <section class="panel"><h2>سجّل وزنك</h2>
+        <div class="row">
+          <div class="field"><label for="${K}d">التاريخ</label><input id="${K}d" type="date" value="${today()}"></div>
+          <div class="field small"><label for="${K}kg">الوزن (كجم)</label><input id="${K}kg" type="number" step="0.1" min="20" max="300" inputmode="decimal"></div>
+          <button class="primary" id="${K}add" type="button">سجّل</button>
+        </div>
+        <p class="note">قِس صباحاً بعد الحمام وقبل الأكل. ٣ قياسات أو أكثر في الأسبوع تعطي متوسطاً أدق.</p>
+      </section>
+      <section class="panel"><h2>التوصية</h2>
+        <p class="note">الهدف: ${r.label}</p>
+        <p class="rec">${rec.text}</p>
+        ${rec.delta ? `<button class="primary" id="${K}apply" type="button">طبّق ${rec.delta > 0 ? "+" : "−"}${fmt1(Math.abs(rec.delta))} سعرة على هدفك</button>` : ""}
+        <p class="note">التعديل الحالي على سعراتك: <b class="num">${off > 0 ? "+" : ""}${fmt1(off)}</b> سعرة ${off ? `<button class="ghost" id="${K}reset" type="button">إلغاء التعديل</button>` : ""}</p>
+        ${opts.ruleNote ? `<p class="note">${opts.ruleNote}</p>` : ""}
+      </section>
+      <section class="panel"><h2>متوسط كل أسبوع</h2>
+        ${ws.length ? `<div class="tbl"><table><thead><tr><th>الأسبوع</th><th>المتوسط</th><th>قياسات</th><th>التغيّر</th><th>٪</th></tr></thead><tbody>${rows}</tbody></table></div>` : `<p class="empty">لا توجد قياسات بعد.</p>`}
+      </section>
+      <section class="panel"><h2>القياسات</h2>
+        ${weights.length ? `<div class="log">${[...weights].sort((a, b) => a.d < b.d ? 1 : -1).map(w => `<div class="item"><span class="name num">${w.d}</span><span class="ctl"><b class="num">${fmt1(w.kg)} كجم</b><button class="x" data-wdel="${w.d}" aria-label="حذف قياس ${w.d}">×</button></span></div>`).join("")}</div>` : `<p class="empty">ابدأ بأول قياس من الأعلى.</p>`}
+      </section>`;
+    el.querySelector("#" + K + "add").onclick = () => {
+      const d = el.querySelector("#" + K + "d").value, kg = parseFloat(el.querySelector("#" + K + "kg").value);
+      if(!d || !(kg > 20 && kg < 300)) return;
+      weights = weights.filter(w => w.d !== d); weights.push({d, kg}); save(); render();
+    };
+    const ap = el.querySelector("#" + K + "apply"); if(ap) ap.onclick = () => { opts.onApply(rec.delta); store.set(K + "_applied", lastIdx); render(); };
+    const rs = el.querySelector("#" + K + "reset"); if(rs) rs.onclick = () => { opts.resetOffset(); render(); };
+    el.querySelectorAll("[data-wdel]").forEach(b => b.onclick = () => { weights = weights.filter(w => w.d !== b.dataset.wdel); save(); render(); });
+  }
+  return {render};
+}
+
+const kgs=n=>(n>0?"+":"")+n.toLocaleString("ar-SA",{maximumFractionDigits:2})+" كجم";
+const trackEl=$("viewTrack");
+const tracker=makeTracker({key:"mc",store,fmt,fmt1,el:trackEl,
+  range:()=>({label:"نزول ٠٫٤–٠٫٨ كجم أسبوعياً (حوالي ٠٫٥–١٪ من وزنك)"}),
+  rule:(ch,ws)=>{const c=ch[ch.length-1].kg;
+    if(ch.length===1&&ws.length<=2&&c<-0.8)return{delta:0,text:`نزلت ${kgs(c)}. أسرع من الهدف، لكن أول أسبوعين فيهما نزول ماء غالباً. انتظر أسبوعاً.`};
+    if(c<-0.8)return{delta:150,text:`نزلت ${kgs(c)}، أسرع من الهدف، والسرعة قد تأكل من العضل. أضف ١٥٠ سعرة (من الكارب).`};
+    if(ch.length>=2&&c>-0.4&&ch[ch.length-2].kg>-0.4)return{delta:-150,text:`التغيّر ${kgs(c)} ثم ${kgs(ch[ch.length-2].kg)}: أسبوعان أبطأ من الهدف. اخصم ١٥٠ سعرة (من الكارب).`};
+    if(c>-0.4)return{delta:0,text:`التغيّر ${kgs(c)}، أبطأ من الهدف هذا الأسبوع. لا تعدّل من أسبوع واحد؛ إذا تكرر الأسبوع الجاي نعدّل.`};
+    return{delta:0,text:`نزلت ${kgs(c)}، ضمن الهدف. استمر كما أنت.`}},
+  ruleNote:"التعديل يُطبَّق على يوم التمرين ويوم الراحة معاً، من الكارب فقط، والبروتين ثابت. بما أن دوامك شفتات، قارن الأسبوع بأسبوع من نفس الشفت إذا شفت تذبذب: النوم والأكل يتغيرون ويغيّرون الماء في الجسم.",
+  onApply:d=>{offset+=d;store.set("mc_offset",offset);applyOffset();render();renderRecipes()},
+  getOffset:()=>offset, resetOffset:()=>{offset=0;store.set("mc_offset",0);applyOffset();render();renderRecipes()}});
+tracker.render();
 renderRecipes();showTab(store.get("mc_tab","today"));
 if("serviceWorker" in navigator){addEventListener("load",()=>navigator.serviceWorker.register("sw.js").catch(()=>{}))}
 </script>
