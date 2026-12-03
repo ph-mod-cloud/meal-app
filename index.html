@@ -553,7 +553,9 @@ tracker.render();
 // ---- goals from profile + exercise
 // Exercise energy, shared by both apps.
 // METs: 2024 Adult Compendium of Physical Activities (Herrmann et al.). Walking/running: ACSM metabolic equations.
-// Net energy per session = (MET - 1) x kg x hours; 1 MET (rest) is removed because the baseline already counts it.
+// Net energy per session = (MET - 1) x (person's own resting kcal/hour = BMR/24) x hours.
+// Using the person's BMR instead of the standard 1 kcal/kg/h avoids the ~20% overestimate shown by Byrne 2005.
+// 1 MET (rest) is removed because the baseline already counts it.
 const ACT = {
   weights: {n: "حديد (تمارين مقاومة)", lv: [["حصة عادية: تمارين متنوعة ٨–١٥ تكرار", 3.5], ["تمارين مركبة ثقيلة: سكوات وديدلفت", 5.0], ["جهد عالي: باور ليفتنق أو بودي بلدنق", 6.0]]},
   gym: {n: "حصة نادي مختلطة (حديد + كارديو)", lv: [["حديد وكارديو في نفس الزيارة", 5.0]]},
@@ -584,8 +586,8 @@ function actMET(a){
   }
   return A.lv[Math.min(+a.l || 0, A.lv.length - 1)][1];
 }
-const actKcal = (a, kg) => Math.max(0, actMET(a) - 1) * kg * (+a.min || 0) / 60;
-const actWeekly = (list, kg) => (list || []).reduce((s, a) => s + actKcal(a, kg) * (+a.d || 0), 0);
+const actKcal = (a, rmrH) => Math.max(0, actMET(a) - 1) * rmrH * (+a.min || 0) / 60;
+const actWeekly = (list, rmrH) => (list || []).reduce((s, a) => s + actKcal(a, rmrH) * (+a.d || 0), 0);
 const actDays = list => Math.min(7, Math.max(0, ...(list || []).map(a => +a.d || 0)));
 function actWarn(a){
   const A = ACT[a.t], sp = +a.sp || 0;
@@ -594,12 +596,12 @@ function actWarn(a){
   if(+a.min > 180) return "تأكد من المدة: أكثر من ٣ ساعات للحصة.";
   return "";
 }
-// UI: list of activity rows. opts: {el, get(), set(list), kg(), toNum, fmt, onChange()}
+// UI: list of activity rows. opts: {el, get(), set(list), rmrH() (BMR/24 or 0), toNum, fmt, onChange()}
 function makeActUI(opts){
   const {el, fmt} = opts;
   const num = v => opts.toNum ? opts.toNum(v) : v;
-  const note = (a) => { const k = opts.kg(), per = k ? actKcal(a, k) : 0, w = actWarn(a);
-    return (w ? `<span style="color:var(--warn)">${w}</span><br>` : "") + (k ? `≈ <b>${fmt(per)}</b> سعرة للحصة فوق حرق الراحة، يعني <b>${fmt(per * (+a.d || 0) / 7)}</b> يومياً بالمتوسط` : "أدخل وزنك لحساب السعرات."); };
+  const note = (a) => { const k = opts.rmrH(), per = k ? actKcal(a, k) : 0, w = actWarn(a);
+    return (w ? `<span style="color:var(--warn)">${w}</span><br>` : "") + (k ? `≈ <b>${fmt(per)}</b> سعرة للحصة فوق حرق الراحة، يعني <b>${fmt(per * (+a.d || 0) / 7)}</b> يومياً بالمتوسط` : "أدخل العمر والطول والوزن لحساب السعرات."); };
   function render(){
     const L = opts.get();
     el.innerHTML = (L.length ? "" : `<p class="note" style="margin-top:0">ما فيه تمارين. إذا ما تتمرن، خلّها فاضية.</p>`) + L.map((a, i) => { const A = ACT[a.t];
@@ -643,7 +645,7 @@ const G=Object.assign({age:28,h:166,w:lastW(),pal:"1.6",acts:[{t:"weights",l:0,m
 const saveG=()=>store.set("mc_profile",G);
 function goalCalc(){
   const w=+G.w,h=+G.h,a=+G.age;if(!(w&&h&&a))return null;
-  const bmr=10*w+6.25*h-5*a+5, restT=bmr*(+G.pal), days=actDays(G.acts), wk=actWeekly(G.acts,w), dayEx=days?wk/days:0;
+  const bmr=10*w+6.25*h-5*a+5, restT=bmr*(+G.pal), days=actDays(G.acts), wk=actWeekly(G.acts,bmr/24), dayEx=days?wk/days:0;
   const mk=(kcal)=>{kcal=Math.max(1500,Math.round((kcal)/10)*10);const p=Math.round(+G.prot*w),f=Math.round(0.25*kcal/9),c=Math.max(0,Math.round((kcal-p*4-f*9)/4));return{kcal,p,c,f}};
   const rest=mk(restT-G.def), train=mk(restT+dayEx-G.def);
   const avgT=(restT*7+wk)/7, avgK=(rest.kcal*(7-days)+train.kcal*days)/7;
@@ -657,7 +659,7 @@ function renderGoal(){
   $("goalOut").innerHTML=`<div class="kv">
     <span>الحرق الأساسي (Mifflin-St Jeor)</span><span class="num">${fmt(r.bmr)}</span>
     <span>احتياجك يوم الراحة (× ${(+G.pal).toLocaleString("ar-SA",{minimumFractionDigits:1})})</span><span class="num">${fmt(r.restT)}</span>
-    <span>حرق التمرين في يوم التمرين (Compendium 2024 / ACSM)</span><span class="num">+${fmt(r.dayEx)}</span>
+    <span>حرق التمرين في يوم التمرين (Compendium 2024 / ACSM، على حرق راحتك)</span><span class="num">+${fmt(r.dayEx)}</span>
     <span>متوسط احتياجك اليومي بالأسبوع (${fmt(r.days)} أيام تمرين)</span><span class="num">${fmt(r.avgT)}</span></div>
     <div class="tbl"><table><thead><tr><th></th><th>سعرات</th><th>بروتين</th><th>كارب</th><th>دهون</th><th>الحالي</th></tr></thead>
     <tbody>${row("💪 يوم تمرين",r.train,BASE_T.train)}${row("😴 يوم راحة",r.rest,BASE_T.rest)}</tbody></table></div>
@@ -667,8 +669,8 @@ function renderGoal(){
   $("gApply").onclick=()=>{const t={train:r.train,rest:r.rest};store.set("mc_targets",t);
     for(const k in t){Object.assign(BASE_T[k],t[k]);}offset=0;store.set("mc_offset",0);applyOffset();render();renderRecipes();tracker.render();renderGoal();
     $("gApply").textContent="اعتُمدت ✓"}}
-const myActs=makeActUI({el:$("myActs"),get:()=>G.acts,set:L=>{G.acts=L},kg:()=>+G.w||0,toNum,fmt,onChange:()=>{saveG();renderGoal()}});
-[["gAge","age"],["gH","h"],["gW","w"]].forEach(([id,k])=>$(id).addEventListener("input",()=>{G[k]=toNum($(id).value);saveG();renderGoal();if(k==="w")myActs.render()}));
+const myActs=makeActUI({el:$("myActs"),get:()=>G.acts,set:L=>{G.acts=L},rmrH:()=>{const w=+G.w,h=+G.h,a=+G.age;return w&&h&&a?(10*w+6.25*h-5*a+5)/24:0},toNum,fmt,onChange:()=>{saveG();renderGoal()}});
+[["gAge","age"],["gH","h"],["gW","w"]].forEach(([id,k])=>$(id).addEventListener("input",()=>{G[k]=toNum($(id).value);saveG();renderGoal();myActs.render()}));
 $("gPal").onchange=()=>{G.pal=$("gPal").value;saveG();renderGoal()};$("gProt").onchange=()=>{G.prot=$("gProt").value;saveG();renderGoal()};
 document.querySelectorAll("[data-gdef]").forEach(b=>b.onclick=()=>{G.def=+b.dataset.gdef;saveG();renderGoal()});
 myActs.render();renderGoal();
