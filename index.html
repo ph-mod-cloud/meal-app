@@ -289,7 +289,10 @@ input.n{direction:ltr;text-align:center}
       <div class="field small"><label for="rvAmt" id="rvAmtLbl">بروتين (جم)</label><input id="rvAmt" class="n" type="text" inputmode="decimal" autocomplete="off"></div>
       <div class="field"><label for="rvFood">المصدر</label><select id="rvFood"></select></div>
     </div>
-    <button type="button" class="ghost" id="rvLeft" style="margin-top:8px">المتبقي لي اليوم</button>
+    <div style="margin-top:10px"><span class="note">قسّم يومك على:</span>
+      <div class="seg" role="group" aria-label="عدد الوجبات" id="rvMeals"><button type="button" data-rvn="2">وجبتين</button><button type="button" data-rvn="3">٣</button><button type="button" data-rvn="4">٤</button><button type="button" data-rvn="5">٥</button></div></div>
+    <div class="preview num" id="rvRec"></div>
+    <div class="row" style="margin-top:8px"><button type="button" class="ghost" id="rvMeal">استخدم احتياج الوجبة</button><button type="button" class="ghost" id="rvLeft">المتبقي لي اليوم</button></div>
     <div class="preview num" id="rvOut"></div>
     <div class="row" style="margin-top:8px">
       <button type="button" class="ghost" id="rvToMB">أضفه لحاسبة الوجبة</button>
@@ -515,7 +518,7 @@ function renderLog(){
       <span class="ctl"><input id="g${idx}" type="number" min="0" step="5" value="${i.g}" aria-label="جرامات ${f.name}" data-idx="${idx}"><span class="note">جم</span><button class="x" data-del="${idx}" aria-label="حذف ${f.name}">×</button></span></div>`;
   }).join("");
 }
-function render(){renderTotals();renderLog();renderDate();renderHist();save()}
+function render(){renderTotals();renderLog();renderDate();renderHist();save();if(typeof rvRec==="function"&&$("rvRec"))rvRec()}
 
 $("log").addEventListener("change",e=>{const i=e.target.dataset.idx;if(i!==undefined){state.log[i].g=Math.max(0,+e.target.value||0);state.ex=false;render()}});
 $("log").addEventListener("click",e=>{const i=e.target.dataset.del;if(i!==undefined){state.log.splice(+i,1);state.ex=false;render()}});
@@ -655,7 +658,15 @@ function rvOpts(){const m=RV.m,vis=DATA.foods.filter(f=>!food(f.id).hidden&&food
 function rvCalc(){const x=food(RV.id),a=+toN(RV.amt)||0;if(!a||!x[RV.m])return null;const g=a*100/x[RV.m];return {g,m:macros(RV.id,g),x}}
 function renderRV(){document.querySelectorAll("[data-rv]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.rv===RV.m));
   $("rvAmtLbl").textContent=RVN[RV.m]+" (جم)";$("rvAmt").value=RV.amt;$("rvFood").innerHTML=rvOpts();rvOut()}
-function rvOut(){const r=rvCalc(),o=$("rvOut");store.set("mc_rv",RV);
+// per-meal need = daily target split over plan.meals (snack share removed, same rule as recipes)
+function rvMealNeed(){const T=TARGETS[state.day],sk=plan.snack?SNACK.kcal:0,sp=plan.snack?SNACK.p:0,sh=(T.kcal-sk)/plan.meals/T.kcal;
+  return {kcal:(T.kcal-sk)/plan.meals,p:(T.p-sp)/plan.meals,c:T.c*sh,f:T.f*sh}}
+function rvRec(){const N=rvMealNeed(),x=food(RV.id),need=Math.round(N[RV.m]),g=x[RV.m]?need*100/x[RV.m]:0,m=macros(RV.id,g);
+  document.querySelectorAll("[data-rvn]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.rvn===plan.meals));
+  $("rvRec").innerHTML=`احتياج الوجبة الواحدة (${plan.meals===2?"وجبتين":fmt(plan.meals)+" وجبات"}${plan.snack?" + سناك":""}، ${TARGETS[state.day].label}): <b>${fmt(N.kcal)} سعرة</b> · <span class="mp">بروتين ${fmt(N.p)}</span> · <span class="mc">كارب ${fmt(N.c)}</span> · <span class="mf">دهون ${fmt(N.f)}</span>`+
+    `<br>ترشيح: عشان توصل ${RVN[RV.m]} وجبتك (${fmt(need)} جم) تحتاج <b>${fmt(Math.round(g))} جم ${x.name}</b>${x.unit_g?` (≈ ${fmt1(g/x.unit_g)} ${x.unit})`:""} = ${fmt(m.kcal)} سعرة`+
+    (m.kcal>N.kcal*1.05?`<br><span class="warnline">لوحده يتعدى سعرات الوجبة (${fmt(N.kcal)})، اختر مصدر أنظف أو قلّل الكمية.</span>`:"")}
+function rvOut(){rvRec();const r=rvCalc(),o=$("rvOut");store.set("mc_rv",RV);
   if(!r){o.innerHTML="اكتب الكمية بالجرام.";return}
   const u=r.x.unit_g?` (≈ ${fmt1(r.g/r.x.unit_g)} ${r.x.unit})`:"",kc=r.m.kcal>0?r.m[RV.m]*(RV.m==="f"?9:4)/r.m.kcal*100:0;
   o.innerHTML=`تحتاج <b>${fmt(Math.round(r.g))} جم</b> من ${r.x.name}${u}<br>ومعها: <b>${fmt(r.m.kcal)} سعرة</b> · <span class="mp">بروتين ${fmt1(r.m.p)}</span> · <span class="mc">كارب ${fmt1(r.m.c)}</span> · <span class="mf">دهون ${fmt1(r.m.f)}</span>`+
@@ -663,6 +674,8 @@ function rvOut(){const r=rvCalc(),o=$("rvOut");store.set("mc_rv",RV);
 $("rvSeg").onclick=e=>{const m=e.target.dataset.rv;if(!m)return;RV.m=m;renderRV()};
 $("rvAmt").oninput=()=>{RV.amt=$("rvAmt").value;rvOut()};
 $("rvFood").onchange=()=>{RV.id=$("rvFood").value;rvOut()};
+$("rvMeals").onclick=e=>{const n=+e.target.dataset.rvn;if(n)setPlan("meals",n)};
+$("rvMeal").onclick=()=>{RV.amt=String(Math.round(rvMealNeed()[RV.m]));$("rvAmt").value=RV.amt;rvOut()};
 $("rvLeft").onclick=()=>{const T=TARGETS[state.day],s=sum(state.log),left=Math.round((T[RV.m]-s[RV.m])*10)/10;
   if(left<=0){$("rvMsg").textContent=`خلّصت ${RVN[RV.m]} اليوم.`;return}RV.amt=String(left);$("rvAmt").value=RV.amt;rvOut()};
 $("rvToMB").onclick=()=>{const r=rvCalc();if(!r)return;const g=String(Math.round(r.g*10)/10),e=MB.rows.find(x=>x.id===RV.id&&!x.g);
@@ -722,7 +735,7 @@ $("rcats").onclick=e=>{const c=e.target.dataset.c;if(c){rcat=c;renderRecipes()}}
 $("rlist").onchange=e=>{const i=e.target.dataset.ck;if(i!==undefined){cookN[rcat+i]=+e.target.value;renderRecipes()}};
 $("rlist").onclick=e=>{const i=e.target.dataset.add;if(i===undefined)return;const r=DATA.recipes[rcat][+i];
   scaleRecipe(r,rcat).forEach(it=>state.log.push({...it,src:r.name}));state.ex=false;render();e.target.textContent="أُضيفت ✓";setTimeout(()=>{e.target.textContent="أضف وجبة لأكل اليوم"},1500)};
-const setPlan=(k,v)=>{plan[k]=v;store.set("mc_plan",plan);renderRecipes();recPrev()};
+const setPlan=(k,v)=>{plan[k]=v;store.set("mc_plan",plan);renderRecipes();recPrev();rvOut()};
 document.querySelectorAll("[data-pm]").forEach(b=>b.onclick=()=>setPlan("meals",+b.dataset.pm));
 $("sOn").onclick=()=>setPlan("snack",true);$("sOff").onclick=()=>setPlan("snack",false);
 $("dTrain").onclick=()=>{state.day="train";render();renderRecipes();recPrev()};
