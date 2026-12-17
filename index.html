@@ -281,6 +281,23 @@ input.n{direction:ltr;text-align:center}
     <div class="preview num" id="foodPrev"></div>
   </section>
 
+  <section class="panel" id="rvPanel">
+    <h2>كم جرام أحتاج؟</h2>
+    <p class="note" style="margin-top:0">اكتب كمية البروتين أو الكارب أو الدهون اللي تبغاها، واختر مصدرها، ويطلع لك وزن الأكل.</p>
+    <div class="seg" role="group" aria-label="العنصر" id="rvSeg"><button type="button" data-rv="p" aria-pressed="true">بروتين</button><button type="button" data-rv="c" aria-pressed="false">كارب</button><button type="button" data-rv="f" aria-pressed="false">دهون</button></div>
+    <div class="row" style="margin-top:10px">
+      <div class="field small"><label for="rvAmt" id="rvAmtLbl">بروتين (جم)</label><input id="rvAmt" class="n" type="text" inputmode="decimal" autocomplete="off"></div>
+      <div class="field"><label for="rvFood">المصدر</label><select id="rvFood"></select></div>
+    </div>
+    <button type="button" class="ghost" id="rvLeft" style="margin-top:8px">المتبقي لي اليوم</button>
+    <div class="preview num" id="rvOut"></div>
+    <div class="row" style="margin-top:8px">
+      <button type="button" class="ghost" id="rvToMB">أضفه لحاسبة الوجبة</button>
+      <button type="button" class="primary" id="rvLog">سجّله مباشرة</button>
+    </div>
+    <p class="note" id="rvMsg" role="status"></p>
+  </section>
+
   <section class="panel" id="mbPanel">
     <h2>حاسبة الوجبة</h2>
     <p class="note" style="margin-top:0">ركّب وجبتك من أي أصناف وأوزان، وتنسجّل في أكل اليوم المختار بتاريخها. ما تنحفظ كوصفة.</p>
@@ -629,6 +646,30 @@ $("mbLog").onclick=()=>{const c=mbCalc(),msg=$("mbMsg");
   msg.textContent=`انسجّلت «${src}» (${fmt(c.mine.kcal)} سعرة) في ${curDate===TODAY?"أكل اليوم":longD(curDate)}.`;
   MB={name:"",rows:MB.rows.map(r=>({id:r.id,g:""})),pot:false,total:"",mine:""};saveMB();renderMB();setTimeout(()=>{msg.textContent=""},4000)};
 
+// ---- reverse calculator: macro grams + source -> food grams
+const RVN={p:"بروتين",c:"كارب",f:"دهون"};
+let RV=store.get("mc_rv",null)||{m:"p",amt:"",id:"chicken"};
+function rvOpts(){const m=RV.m,vis=DATA.foods.filter(f=>!food(f.id).hidden&&food(f.id)[m]>=1).sort((a,b)=>food(b.id)[m]/Math.max(food(b.id).kcal,1)-food(a.id)[m]/Math.max(food(a.id).kcal,1));
+  if(!vis.some(f=>f.id===RV.id))RV.id=vis[0].id;
+  return vis.map(f=>{const x=food(f.id);return `<option value="${f.id}"${f.id===RV.id?" selected":""}>${x.name} (${fmt1(x[m])} جم/١٠٠)</option>`}).join("")}
+function rvCalc(){const x=food(RV.id),a=+toN(RV.amt)||0;if(!a||!x[RV.m])return null;const g=a*100/x[RV.m];return {g,m:macros(RV.id,g),x}}
+function renderRV(){document.querySelectorAll("[data-rv]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.rv===RV.m));
+  $("rvAmtLbl").textContent=RVN[RV.m]+" (جم)";$("rvAmt").value=RV.amt;$("rvFood").innerHTML=rvOpts();rvOut()}
+function rvOut(){const r=rvCalc(),o=$("rvOut");store.set("mc_rv",RV);
+  if(!r){o.innerHTML="اكتب الكمية بالجرام.";return}
+  const u=r.x.unit_g?` (≈ ${fmt1(r.g/r.x.unit_g)} ${r.x.unit})`:"",kc=r.m.kcal>0?r.m[RV.m]*(RV.m==="f"?9:4)/r.m.kcal*100:0;
+  o.innerHTML=`تحتاج <b>${fmt(Math.round(r.g))} جم</b> من ${r.x.name}${u}<br>ومعها: <b>${fmt(r.m.kcal)} سعرة</b> · <span class="mp">بروتين ${fmt1(r.m.p)}</span> · <span class="mc">كارب ${fmt1(r.m.c)}</span> · <span class="mf">دهون ${fmt1(r.m.f)}</span>`+
+    (kc<40?`<br><span class="warnline">مصدر ضعيف لل${RVN[RV.m]}: ${fmt(kc)}٪ بس من سعراته منه.</span>`:"")+(r.x.note?`<br><span class="note">${r.x.note}</span>`:"")}
+$("rvSeg").onclick=e=>{const m=e.target.dataset.rv;if(!m)return;RV.m=m;renderRV()};
+$("rvAmt").oninput=()=>{RV.amt=$("rvAmt").value;rvOut()};
+$("rvFood").onchange=()=>{RV.id=$("rvFood").value;rvOut()};
+$("rvLeft").onclick=()=>{const T=TARGETS[state.day],s=sum(state.log),left=Math.round((T[RV.m]-s[RV.m])*10)/10;
+  if(left<=0){$("rvMsg").textContent=`خلّصت ${RVN[RV.m]} اليوم.`;return}RV.amt=String(left);$("rvAmt").value=RV.amt;rvOut()};
+$("rvToMB").onclick=()=>{const r=rvCalc();if(!r)return;const g=String(Math.round(r.g*10)/10),e=MB.rows.find(x=>x.id===RV.id&&!x.g);
+  if(e)e.g=g;else MB.rows.push({id:RV.id,g});saveMB();renderMB();$("rvMsg").textContent="انضاف لحاسبة الوجبة تحت.";setTimeout(()=>{$("rvMsg").textContent=""},3000)};
+$("rvLog").onclick=()=>{const r=rvCalc();if(!r)return;state.log.push({id:RV.id,g:Math.round(r.g*10)/10});state.ex=false;render();
+  $("rvMsg").textContent=`انسجّل ${fmt(Math.round(r.g))} جم ${r.x.name}.`;setTimeout(()=>{$("rvMsg").textContent=""},3000)};
+
 // ---- user foods from a package label
 function renderUF(){
   const L=UFOODS.filter(f=>!f.hidden);
@@ -641,14 +682,14 @@ $("ufSave").onclick=()=>{const v=id=>$(id).value.trim(),n=id=>parseFloat(toN($(i
   if(kcal>900||p+c+f>100){msg.textContent="القيم أكبر من الممكن لكل ١٠٠ جم. تأكد إنها لكل ١٠٠ جم وليست للعبوة.";return}
   const at=4*p+4*c+9*f,dev=Math.abs(at-kcal);
   const fd={id:"u_"+Date.now().toString(36),name,kcal,p,c,f,unit_g:ug>0?ug:null,unit:ug>0?(un||"حصة"):null,group:"أصنافي",note:"من الملصق"};
-  UFOODS.push(fd);DATA.foods.push(fd);base[fd.id]=fd;store.set("mc_userfoods",UFOODS);
+  UFOODS.push(fd);DATA.foods.push(fd);base[fd.id]=fd;store.set("mc_userfoods",UFOODS);renderRV();
   ["ufName","ufK","ufP","ufC","ufF","ufU","ufUg"].forEach(id=>$(id).value="");
   msg.innerHTML=`انحفظ «${name}» وصار في كل القوائم.`+(dev>20&&dev>kcal*.15?`<br><span class="warnline">تنبيه: السعرات المكتوبة (${fmt(kcal)}) تختلف عن المحسوبة من الماكروز (${fmt(at)}). راجع الملصق، أو هذا طبيعي إذا فيه ألياف أو كحوليات سكرية.</span>`:"");
   renderUF();fillFoods();fillTable();renderMB()};
 $("ufList").onclick=e=>{const id=e.target.dataset.ufdel;if(!id)return;const f=UFOODS.find(x=>x.id===id);if(!f||!confirm("تحذف «"+f.name+"» من قوائمك؟ اللي سجّلته قبل يبقى محسوب."))return;
-  f.hidden=true;base[id].hidden=true;store.set("mc_userfoods",UFOODS);renderUF();fillFoods();fillTable();renderMB()};
+  f.hidden=true;base[id].hidden=true;store.set("mc_userfoods",UFOODS);renderUF();fillFoods();fillTable();renderMB();renderRV()};
 
-/*init*/fillFoods();$("food").value="chicken";foodPrev();fillRecs();fillTable();render();renderMB();renderUF();
+/*init*/fillFoods();$("food").value="chicken";foodPrev();fillRecs();fillTable();render();renderMB();renderUF();renderRV();
 
 // tabs + recipes view
 const TABS={today:["tToday","viewToday"],recipes:["tRecipes","viewRecipes"],work:["tWork","viewWork"],track:["tTrack","viewTrack"]};
