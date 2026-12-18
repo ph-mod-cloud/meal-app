@@ -258,6 +258,8 @@ input.n{direction:ltr;text-align:center}
 .mcc-row>.field:first-child{grid-column:1/-1}
 .mcc-row>span:empty{display:none}
 .mcc-r{margin-top:8px;font-size:.92rem;line-height:1.8}
+.mcs{border-top:1px dashed var(--line);padding-top:10px;margin-top:10px}
+.mcs:first-of-type{border-top:0;padding-top:0;margin-top:0}
 .mcc .ok,#mcSum .ok{color:var(--accent-text)}
 button.sm{font-size:.88rem;padding:6px 12px}
 button.link{font:inherit;font-size:.88rem;background:none;border:0;color:var(--muted);text-decoration:underline;cursor:pointer;padding:6px}
@@ -659,66 +661,85 @@ $("mbLog").onclick=()=>{const c=mbCalc(),msg=$("mbMsg");
 // per-meal need = daily target split over plan.meals (snack share removed, same rule as recipes)
 function rvMealNeed(){const T=TARGETS[state.day],sk=plan.snack?SNACK.kcal:0,sp=plan.snack?SNACK.p:0,sh=(T.kcal-sk)/plan.meals/T.kcal;
   return {kcal:(T.kcal-sk)/plan.meals,p:(T.p-sp)/plan.meals,c:T.c*sh,f:T.f*sh}}
-// ---- macro calculator: protein, then carbs, then fat. Each card fills what is still missing
-// from the meal's need after the sources above it (chicken's fat counts toward the fat need).
 const MCK=[["p","بروتين","mp"],["c","كارب","mc"],["f","دهون","mf"]];
-let MC=store.get("mc_mc",null)||{p:{id:"chicken",g:"",t:false},c:{id:"rice_b",g:"",t:false},f:{id:"oil",g:"",t:false}};
-MCK.forEach(([k])=>{if(!base[MC[k].id]||food(MC[k].id).hidden)MC[k]={id:{p:"chicken",c:"rice_b",f:"oil"}[k],g:"",t:false}});
+const MC_DEF={p:"chicken",c:"rice_b",f:"oil"};
+// MC[k] is a list of sources. Typed amounts count first (from any card); then the
+// sources left on "recommended" share what is still missing, card by card (p, c, f).
+let MC=store.get("mc_mc",null)||{};
+MCK.forEach(([k])=>{let L=MC[k];if(L&&!Array.isArray(L))L=[L];L=(L||[]).filter(s=>s&&base[s.id]&&!food(s.id).hidden);
+  if(!L.length)L=[{id:MC_DEF[k],g:"",t:false}];MC[k]=L});
 const saveMC=()=>store.set("mc_mc",MC);
-const mcOpts=(k,sel)=>DATA.foods.filter(f=>!food(f.id).hidden&&food(f.id)[k]>=1).sort((a,b)=>food(b.id)[k]/Math.max(food(b.id).kcal,1)-food(a.id)[k]/Math.max(food(a.id).kcal,1))
-  .map(f=>`<option value="${f.id}"${f.id===sel?" selected":""}>${food(f.id).name}</option>`).join("");
-function mcCalc(){const N=rvMealNeed(),cov={kcal:0,p:0,c:0,f:0},out={};
-  MCK.forEach(([k])=>{const S=MC[k],x=food(S.id),rem=Math.max(0,N[k]-cov[k]),rec=rem>0.5&&x[k]?rem*100/x[k]:0,g=S.t?(+toN(S.g)||0):rec,m=macros(S.id,g),from={...cov};
-    ["kcal","p","c","f"].forEach(q=>cov[q]+=m[q]);out[k]={x,rem,rec,g,m,from}});
+const mcList=k=>DATA.foods.filter(f=>!food(f.id).hidden&&food(f.id)[k]>=1).sort((a,b)=>food(b.id)[k]/Math.max(food(b.id).kcal,1)-food(a.id)[k]/Math.max(food(a.id).kcal,1));
+const mcOpts=(k,sel)=>mcList(k).map(f=>`<option value="${f.id}"${f.id===sel?" selected":""}>${food(f.id).name}</option>`).join("");
+function mcCalc(){const N=rvMealNeed(),cov={kcal:0,p:0,c:0,f:0},out={},add=m=>["kcal","p","c","f"].forEach(q=>cov[q]+=m[q]);
+  MCK.forEach(([k])=>{out[k]=MC[k].map(S=>{const x=food(S.id);if(!S.t)return {x,auto:true};const g=+toN(S.g)||0,m=macros(S.id,g);add(m);return {x,g,m}})});
+  MCK.forEach(([k])=>{const A=out[k].filter(o=>o.auto),rem=Math.max(0,N[k]-cov[k]);
+    A.forEach(o=>{o.rem=rem;o.share=rem/A.length;o.g=o.share>0.5&&o.x[k]?o.share*100/o.x[k]:0;o.m=macros(MC[k][out[k].indexOf(o)].id,o.g)});
+    A.forEach(o=>add(o.m));out[k].after=cov[k]});
   return {N,out,tot:cov}}
 const mcU=(x,g)=>x.unit_g&&g?` (≈ ${fmt1(g/x.unit_g)} ${x.unit})`:"";
+const mcAll=()=>{const {out}=mcCalc(),L=[];MCK.forEach(([k])=>out[k].forEach((o,i)=>{if(o.g>0)L.push({id:MC[k][i].id,g:Math.round(o.g*10)/10})}));return L};
 function renderMC(){
-  document.querySelectorAll("[data-mcn]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.mcn===plan.meals));
-  $("mcCards").innerHTML=MCK.map(([k,n,cl])=>{const x=food(MC[k].id);
+  $("mcCards").innerHTML=MCK.map(([k,n,cl])=>{const many=MC[k].length>1;
     return `<div class="mcc" data-k="${k}"><div class="mcc-h"><b class="${cl}">${n}</b><span class="num" id="mcH_${k}"></span></div>
+    ${MC[k].map((S,i)=>{const x=food(S.id),id=k+"_"+i;
+    return `<div class="mcs"${many?"":' style="border:0;padding:0;margin:0"'}>
       <div class="mcc-row">
-        <div class="field"><label for="mcS_${k}">مصدر ال${n}</label><select id="mcS_${k}" data-fp="${k.toUpperCase()}">${mcOpts(k,MC[k].id)}</select></div>
-        <div class="field"><label for="mcG_${k}">جرام</label><input id="mcG_${k}" class="n" data-mcg="${k}" type="text" inputmode="decimal" autocomplete="off"></div>
-        ${x.unit_g?`<div class="field"><label for="mcU_${k}">${x.unit}</label><input id="mcU_${k}" class="n" data-mcu="${k}" type="text" inputmode="decimal" autocomplete="off"></div>`:"<span></span>"}
+        <div class="field"><label for="mcS_${id}">${many?`مصدر ${fmt(i+1)} لل${n}`:`مصدر ال${n}`}</label><select id="mcS_${id}" data-fp="${k.toUpperCase()}">${mcOpts(k,S.id)}</select></div>
+        <div class="field"><label for="mcG_${id}">جرام</label><input id="mcG_${id}" class="n" data-mcg="${id}" type="text" inputmode="decimal" autocomplete="off"></div>
+        ${x.unit_g?`<div class="field"><label for="mcU_${id}">${x.unit}</label><input id="mcU_${id}" class="n" data-mcu="${id}" type="text" inputmode="decimal" autocomplete="off"></div>`:"<span></span>"}
       </div>
-      <div class="mcc-r num" id="mcR_${k}"></div>
-      <div class="row" style="margin-top:6px"><button type="button" class="ghost sm" data-mcadd="${k}">أضف ${x.name} لأكلي</button><button type="button" class="link" data-mcreset="${k}" hidden>رجّع الموصى به</button></div></div>`}).join("");
+      <div class="mcc-r num" id="mcR_${id}"></div>
+      <div class="row" style="margin-top:6px"><button type="button" class="ghost sm" data-mcadd="${id}">أضف ${x.name} لأكلي</button><button type="button" class="link" data-mcreset="${id}" hidden>رجّع الموصى به</button>${many?`<button type="button" class="link" data-mcdel="${id}">احذف المصدر</button>`:""}</div></div>`}).join("")}
+    ${MC[k].length<4?`<button type="button" class="ghost sm" data-mcnew="${k}" style="margin-top:10px">+ مصدر ${n} ثاني</button>`:""}
+    <div class="mcc-r num" id="mcT_${k}"></div></div>`}).join("");
   mcUpdate(true);
 }
 function mcUpdate(all){const {N,out,tot}=mcCalc(),w=fmt;
+  document.querySelectorAll("[data-mcn]").forEach(b=>b.setAttribute("aria-pressed",+b.dataset.mcn===plan.meals));
   $("mcNeed").innerHTML=`احتياج الوجبة الواحدة (${plan.meals===2?"وجبتين":fmt(plan.meals)+" وجبات"}${plan.snack?" + سناك":""}، ${TARGETS[state.day].label}): <b>${fmt(N.kcal)} سعرة</b> · <span class="mp">بروتين ${w(N.p)}</span> · <span class="mc">كارب ${w(N.c)}</span> · <span class="mf">دهون ${w(N.f)}</span>`;
-  MCK.forEach(([k,n])=>{const o=out[k],S=MC[k],g=$("mcG_"+k),u=$("mcU_"+k),a=document.activeElement;
-    if(all||a!==g)g.value=o.g?String(Math.round(o.g)):(S.t?S.g:"0");
-    if(u&&(all||a!==u))u.value=o.g&&o.x.unit_g?String(Math.round(o.g/o.x.unit_g*10)/10):"";
+  MCK.forEach(([k,n])=>{const many=MC[k].length>1,nAuto=out[k].filter(o=>o.auto).length;
     $("mcH_"+k).textContent=`احتياج وجبتك ${fmt(N[k])} جم`;
-    const up=o.from[k]>0.5?`جاك ${fmt1(o.from[k])} جم من المصادر فوق، الباقي ${fmt1(o.rem)} جم. `:"";
-    let r=o.rem<=0.5?`<span class="ok">${n} وجبتك مغطّى من المصادر فوق، ما تحتاج زيادة.</span>`
-      :`${up}تحتاج <b>${fmt(Math.round(o.rec))} جم ${o.x.name}</b>${mcU(o.x,o.rec)} عشان تغطي ${n} وجبتك.`;
-    if(S.t)r+=`<br>أنت كاتب ${fmt(o.g)} جم: `+(o.g?`${fmt(o.m.kcal)} سعرة · ${n} ${fmt1(o.m[k])} جم`:"ما راح تاخذ من هذا المصدر");
-    else if(o.g)r+=`<br>${fmt(o.m.kcal)} سعرة · <span class="mp">ب ${fmt1(o.m.p)}</span> · <span class="mc">ك ${fmt1(o.m.c)}</span> · <span class="mf">د ${fmt1(o.m.f)}</span>`;
-    const kc=o.m.kcal>0?o.m[k]*(k==="f"?9:4)/o.m.kcal*100:100;if(o.g&&kc<40)r+=`<br><span class="warnline">مصدر ضعيف لل${n}: ${fmt(kc)}٪ بس من سعراته منه.</span>`;
-    $("mcR_"+k).innerHTML=r;document.querySelector(`[data-mcreset="${k}"]`).hidden=!S.t;
-    const ab=document.querySelector(`[data-mcadd="${k}"]`);ab.disabled=!o.g});
+    out[k].forEach((o,i)=>{const S=MC[k][i],id=k+"_"+i,g=$("mcG_"+id),u=$("mcU_"+id),a=document.activeElement;if(!g)return;
+      if(all||a!==g)g.value=o.g?String(Math.round(o.g)):(S.t?S.g:"0");
+      if(u&&(all||a!==u))u.value=o.g&&o.x.unit_g?String(Math.round(o.g/o.x.unit_g*10)/10):"";
+      let r;
+      if(o.auto){const got=N[k]-o.rem;const up=got>0.5?`جاك ${fmt1(got)} جم ${n} من المصادر الثانية، الباقي ${fmt1(o.rem)} جم${nAuto>1?`، وهذا المصدر يغطي ${fmt1(o.share)} منها`:""}. `:"";
+        r=o.rem<=0.5?`<span class="ok">${n} وجبتك مغطّى من المصادر الثانية، ما تحتاج من ${o.x.name}.</span>`
+          :`${up}تحتاج <b>${fmt(Math.round(o.g))} جم ${o.x.name}</b>${mcU(o.x,o.g)} عشان ${nAuto>1?"تغطي نصيبه":"تكمّل "+n+" وجبتك"}.`;
+        if(o.g)r+=`<br>${fmt(o.m.kcal)} سعرة · <span class="mp">ب ${fmt1(o.m.p)}</span> · <span class="mc">ك ${fmt1(o.m.c)}</span> · <span class="mf">د ${fmt1(o.m.f)}</span>`}
+      else r=`أنت كاتب ${fmt(o.g)} جم${mcU(o.x,o.g)}: `+(o.g?`${fmt(o.m.kcal)} سعرة · <span class="mp">ب ${fmt1(o.m.p)}</span> · <span class="mc">ك ${fmt1(o.m.c)}</span> · <span class="mf">د ${fmt1(o.m.f)}</span>`:"ما راح تاخذ من هذا المصدر")+
+        (many&&!nAuto?`<br><span class="note">خل مصدر واحد على «الموصى به» (بدون ما تكتب له رقم) عشان يحسب لك الباقي.</span>`:"");
+      const kc=o.m&&o.m.kcal>0?o.m[k]*(k==="f"?9:4)/o.m.kcal*100:100;if(o.g&&kc<40)r+=`<br><span class="warnline">مصدر ضعيف لل${n}: ${fmt(kc)}٪ بس من سعراته منه.</span>`;
+      $("mcR_"+id).innerHTML=r;document.querySelector(`[data-mcreset="${id}"]`).hidden=!S.t;
+      document.querySelector(`[data-mcadd="${id}"]`).disabled=!o.g});
+    const left=N[k]-out[k].after;
+    $("mcT_"+k).innerHTML=many||left>0.5?`مجموع ال${n} من كل المصادر: <b>${fmt1(out[k].after)} من ${fmt(N[k])} جم</b>`+(left>0.5?` · <span class="warnline">ناقص ${fmt1(left)} جم</span>`:` · <span class="ok">مغطّى</span>`):""});
   const d=tot.kcal-N.kcal;
   $("mcSum").innerHTML=`الوجبة بالمقادير هذي: <b>${fmt(tot.kcal)} سعرة</b> · <span class="mp">بروتين ${fmt(tot.p)}</span> · <span class="mc">كارب ${fmt(tot.c)}</span> · <span class="mf">دهون ${fmt(tot.f)}</span>`+
     (Math.abs(d)>N.kcal*.1?`<br><span class="warnline">${d>0?"أعلى":"أقل"} من سعرات الوجبة بـ ${fmt(Math.abs(d))} سعرة.</span>`:`<br><span class="ok">ضمن احتياج وجبتك.</span>`);
   saveMC()}
 const mcFlash=t=>{$("mcMsg").textContent=t;clearTimeout(mcFlash.t);mcFlash.t=setTimeout(()=>{$("mcMsg").textContent=""},3500)};
+const mcAt=id=>{const [k,i]=id.split("_");return [k,+i]};
 $("mcMeals").onclick=e=>{const n=+e.target.dataset.mcn;if(n)setPlan("meals",n)};
-$("mcCards").addEventListener("change",e=>{const m=e.target.id.match(/^mcS_(\w)$/);if(!m)return;MC[m[1]]={id:e.target.value,g:"",t:false};renderMC()});
-$("mcCards").addEventListener("input",e=>{const k=e.target.dataset.mcg||e.target.dataset.mcu;if(!k)return;const S=MC[k],x=food(S.id);
+$("mcCards").addEventListener("change",e=>{const m=e.target.id.match(/^mcS_(\w)_(\d+)$/);if(!m)return;MC[m[1]][+m[2]]={id:e.target.value,g:"",t:false};renderMC()});
+$("mcCards").addEventListener("input",e=>{const id=e.target.dataset.mcg||e.target.dataset.mcu;if(!id)return;const [k,i]=mcAt(id),S=MC[k][i],x=food(S.id);
   const g=e.target.dataset.mcg?(+toN(e.target.value)||0):(+toN(e.target.value)||0)*(x.unit_g||0);
   S.t=true;S.g=String(Math.round(g*10)/10);
-  if(e.target.dataset.mcg){const u=$("mcU_"+k);if(u)u.value=g&&x.unit_g?String(Math.round(g/x.unit_g*10)/10):""}else $("mcG_"+k).value=g?String(Math.round(g)):"";
+  if(e.target.dataset.mcg){const u=$("mcU_"+id);if(u)u.value=g&&x.unit_g?String(Math.round(g/x.unit_g*10)/10):""}else $("mcG_"+id).value=g?String(Math.round(g)):"";
   mcUpdate(false)});
-$("mcCards").addEventListener("click",e=>{const r=e.target.closest("[data-mcreset]"),a=e.target.closest("[data-mcadd]");
-  if(r){MC[r.dataset.mcreset].t=false;mcUpdate(true)}
-  if(a){const k=a.dataset.mcadd,o=mcCalc().out[k];if(!o.g)return;state.log.push({id:MC[k].id,g:Math.round(o.g*10)/10});state.ex=false;render();mcFlash(`انسجّل ${fmt(o.g)} جم ${o.x.name}.`)}});
-$("mcLog").onclick=()=>{const {out,tot}=mcCalc(),L=MCK.filter(([k])=>out[k].g>0);if(!L.length)return;
-  L.forEach(([k])=>state.log.push({id:MC[k].id,g:Math.round(out[k].g*10)/10,src:"وجبة من حاسبة الماكروز"}));state.ex=false;render();
-  mcFlash(`انسجّلت الوجبة (${fmt(tot.kcal)} سعرة) في ${curDate===TODAY?"أكل اليوم":longD(curDate)}.`)};
-$("mcToMB").onclick=()=>{const {out}=mcCalc(),L=MCK.filter(([k])=>out[k].g>0);if(!L.length)return;
-  MB.rows=MB.rows.filter(r=>+toN(r.g));L.forEach(([k])=>MB.rows.push({id:MC[k].id,g:String(Math.round(out[k].g*10)/10)}));saveMB();renderMB();
+$("mcCards").addEventListener("click",e=>{const b=e.target.closest("[data-mcreset],[data-mcadd],[data-mcdel],[data-mcnew]");if(!b)return;
+  if(b.dataset.mcnew){const k=b.dataset.mcnew,used=new Set(MC[k].map(s=>s.id)),f=mcList(k).find(f=>!used.has(f.id));
+    MC[k].push({id:f?f.id:MC_DEF[k],g:"",t:false});renderMC();return}
+  const [k,i]=mcAt(b.dataset.mcreset||b.dataset.mcadd||b.dataset.mcdel);
+  if(b.dataset.mcdel){MC[k].splice(i,1);renderMC();return}
+  if(b.dataset.mcreset){MC[k][i].t=false;mcUpdate(true);return}
+  const o=mcCalc().out[k][i];if(!o.g)return;state.log.push({id:MC[k][i].id,g:Math.round(o.g*10)/10});state.ex=false;render();mcFlash(`انسجّل ${fmt(o.g)} جم ${o.x.name}.`)});
+$("mcLog").onclick=()=>{const L=mcAll();if(!L.length)return;
+  L.forEach(r=>state.log.push({...r,src:"وجبة من حاسبة الماكروز"}));state.ex=false;render();
+  mcFlash(`انسجّلت الوجبة (${fmt(mcCalc().tot.kcal)} سعرة) في ${curDate===TODAY?"أكل اليوم":longD(curDate)}.`)};
+$("mcToMB").onclick=()=>{const L=mcAll();if(!L.length)return;
+  MB.rows=MB.rows.filter(r=>+toN(r.g));L.forEach(r=>MB.rows.push({id:r.id,g:String(r.g)}));saveMB();renderMB();
   mcFlash("انتقلت لحاسبة الوجبة تحت، تقدر تضيف عليها خضار وصوص.");$("mbPanel").scrollIntoView({behavior:"smooth",block:"start"})};
 
 // ---- user foods from a package label
